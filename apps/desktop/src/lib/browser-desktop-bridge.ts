@@ -2,6 +2,7 @@ import { externalUrlTarget, LOCAL_CONNECTION_ID } from '@hermes/shared'
 
 import type { HermesApiRequest } from '@/global'
 import { BROWSER_BRIDGE_STUBS } from '@/lib/browser-bridge-stubs'
+import { createBrowserClientLogs } from '@/lib/browser-client-logs'
 import { createBrowserClipboardBridge } from '@/lib/browser-clipboard'
 import { createBrowserCloudBridge } from '@/lib/browser-cloud'
 import { createBrowserConnectionBridge } from '@/lib/browser-connection'
@@ -18,6 +19,7 @@ import { createBrowserUiPreferences } from '@/lib/browser-ui-preferences'
 import { createBrowserUploadsBridge } from '@/lib/browser-uploads'
 import { announceWebappWindow, createBrowserWindowOpener, sessionWindowTarget } from '@/lib/browser-window'
 import { createBrowserZoom } from '@/lib/browser-zoom'
+import { shellCopy } from '@/lib/shell-copy'
 import { failDesktopBoot } from '@/store/boot'
 import { $connection } from '@/store/session'
 import { windowProfileOverride } from '@/store/windows'
@@ -61,7 +63,10 @@ export function installBrowserDesktopBridge(): boolean {
   // This machine's saved gateway connections (the list native Desktop keeps): each other gateway's
   // requests ride `/api/relay/<id>` on this origin (browser-saved-connections.ts). A host that does
   // not serve the list (the standalone dashboard) reaches only its own origin.
-  const relays: BrowserSavedConnections | null = savedConnectionsServed() ? createBrowserSavedConnections({ api, bootstrap }) : null
+  const relays: BrowserSavedConnections | null = savedConnectionsServed()
+    ? createBrowserSavedConnections({ api, bootstrap })
+    : null
+
   const bootstrapFor = (connectionId?: null | string) => relays?.bootstrapFor(connectionId) ?? bootstrap
   const activeConnectionId = () => $connection.get()?.connectionId ?? LOCAL_CONNECTION_ID
 
@@ -103,6 +108,7 @@ export function installBrowserDesktopBridge(): boolean {
 
   const objectUrls = new Set<string>()
   const previewUrls = new Set<string>()
+  const clientLogs = createBrowserClientLogs()
 
   window.addEventListener(
     'beforeunload',
@@ -149,6 +155,7 @@ export function installBrowserDesktopBridge(): boolean {
 
   const bridge: Window['hermesDesktop'] = {
     ...BROWSER_BRIDGE_STUBS,
+    ...clientLogs.bridge,
     cloud: createBrowserCloudBridge({ api, relays }),
     ...createBrowserClipboardBridge({ saveBuffer: uploads.saveImageBuffer }),
     ...createBrowserConnectionBridge({ api, bootstrap, relays }),
@@ -190,7 +197,13 @@ export function installBrowserDesktopBridge(): boolean {
     openSessionWindow: async (sessionId, opts) => {
       // A window boots on this page's gateway, which does not hold another gateway's chats.
       if (opts?.connectionId && opts.connectionId !== LOCAL_CONNECTION_ID) {
-        return { error: 'A chat on another gateway opens in this tab, not in a new window.', ok: false }
+        return {
+          error: shellCopy({
+            classic: 'A chat on another gateway opens in this tab, not in a new window.',
+            redesign: 'A chat on another machine opens in this tab, not in a new window.'
+          }),
+          ok: false
+        }
       }
 
       const target = sessionWindowTarget(window.location.href, sessionId, opts)
@@ -235,7 +248,13 @@ export function installBrowserDesktopBridge(): boolean {
         }
       }
     }),
-    ...createBrowserProfileBridge({ basePath: bootstrap.basePath, currentProfile, openWindow }),
+    ...createBrowserProfileBridge({
+      basePath: bootstrap.basePath,
+      bootstrap: activeBootstrap,
+      bootstrapFor: relays ? bootstrapFor : undefined,
+      currentProfile,
+      openWindow
+    }),
     uiPreferences: createBrowserUiPreferences(api),
     zoom: createBrowserZoom(bootstrap.basePath)
   }
